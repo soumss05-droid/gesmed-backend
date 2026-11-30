@@ -10,7 +10,7 @@ const NIVEAUX = [
   { code: "CS_SECONDAIRE", libelle: "Centre de santé secondaire" },
   { code: "PS_PRINCIPAL", libelle: "Poste de santé principal" },
   { code: "PS_SECONDAIRE", libelle: "Poste de santé secondaire" },
-  { code: "UPEC_COMMUNAUTAIRE", libelle: "UPEC communautaire" },
+  { code: "UNITE", libelle: "Unité" },
   { code: "AUTRE", libelle: "Autre (cabinets, cliniques)" },
 ];
 
