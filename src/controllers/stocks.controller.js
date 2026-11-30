@@ -964,6 +964,7 @@ async function rapportDispensations(req, res) {
       id: d.id,
       date: d.dateDispensation,
       produit: d.produit.nom,
+      categorie: d.produit.categorie || null,
       quantite: d.quantite,
       typeBeneficiaire: d.typeBeneficiaire,
       beneficiaire: d.beneficiaire,
