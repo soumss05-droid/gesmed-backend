@@ -50,6 +50,62 @@ async function fosaDansMoughataa(moughataaId, etablissementId, res) {
   return fosa;
 }
 
+// Exception : le responsable d'une Unite (niveau UNITE) valide l'offre de SON etablissement.
+// Renvoie { unite, nom } pour ce responsable, sinon l'acces du medecin chef de moughataa.
+async function accesValidation(req, res) {
+  if (req.utilisateur.role !== "RESPONSABLE_FORMATION_SANITAIRE") return moughataaDuMcm(req, res);
+  const { etablissementId } = req.utilisateur;
+  const etab = etablissementId
+    ? await prisma.etablissement.findUnique({
+        where: { id: etablissementId },
+        select: { id: true, nom: true, niveau: true, actif: true },
+      })
+    : null;
+  if (!etab || !etab.actif || etab.niveau !== "UNITE") {
+    res.status(403).json({ erreur: "Seul le responsable d'une Unit\u00e9 peut valider l'offre de son \u00e9tablissement." });
+    return null;
+  }
+  return { unite: etab, nom: etab.nom };
+}
+
+// Etablissement dont l'acces est autorise : celui de l'unite, ou une FOSA de la moughataa du MCM.
+async function fosaAccessible(acces, etablissementId, res) {
+  if (!acces.unite) return fosaDansMoughataa(acces.moughataaId, etablissementId, res);
+  if (acces.unite.id !== etablissementId) {
+    res.status(404).json({ erreur: "Tu ne peux valider que l'offre de ton unit\u00e9." });
+    return null;
+  }
+  return { id: acces.unite.id, nom: acces.unite.nom, niveau: acces.unite.niveau };
+}
+
+// Liste (une seule ligne) pour le responsable d'une Unite, au meme format que listerFosas.
+async function listerMonUnite(req, res) {
+  try {
+    const acces = await accesValidation(req, res);
+    if (!acces) return;
+    const offres = await prisma.offreService.findMany({
+      where: { etablissementId: acces.unite.id, service: { actif: true } },
+      select: { offert: true, valeurValidee: true, valideeLe: true, updatedAt: true },
+    });
+    const bilan = { renseignes: 0, enAttente: 0, valides: 0, corriges: 0 };
+    for (const o of offres) {
+      bilan.renseignes += 1;
+      const statut = statutReponse(o);
+      if (statut === "EN_ATTENTE") bilan.enAttente += 1;
+      else if (statut === "VALIDE") bilan.valides += 1;
+      else bilan.corriges += 1;
+    }
+    return res.json({
+      moughataa: acces.nom,
+      totalEnAttente: bilan.enAttente,
+      fosas: [{ id: acces.unite.id, nom: acces.unite.nom, niveau: acces.unite.niveau || null, ...bilan }],
+    });
+  } catch (erreur) {
+    console.error("Erreur lors de la lecture de l'offre de l'unit\u00e9 :", erreur);
+    return res.status(500).json({ erreur: "Erreur serveur lors du chargement de l'offre." });
+  }
+}
+
 function statutReponse(o) {
   if (!o.valideeLe || o.updatedAt > o.valideeLe) return "EN_ATTENTE";
   return o.valeurValidee === o.offert ? "VALIDE" : "CORRIGE";
@@ -57,6 +113,7 @@ function statutReponse(o) {
 
 // GET /offre-validation/fosas
 async function listerFosas(req, res) {
+  if (req.utilisateur.role === "RESPONSABLE_FORMATION_SANITAIRE") return listerMonUnite(req, res);
   try {
     const mcm = await moughataaDuMcm(req, res);
     if (!mcm) return;
@@ -102,9 +159,9 @@ async function listerFosas(req, res) {
 // GET /offre-validation/fosas/:etablissementId/services
 async function servicesDeLaFosa(req, res) {
   try {
-    const mcm = await moughataaDuMcm(req, res);
+    const mcm = await accesValidation(req, res);
     if (!mcm) return;
-    const fosa = await fosaDansMoughataa(mcm.moughataaId, req.params.etablissementId, res);
+    const fosa = await fosaAccessible(mcm, req.params.etablissementId, res);
     if (!fosa) return;
 
     const [services, offres] = await Promise.all([
@@ -148,9 +205,9 @@ async function servicesDeLaFosa(req, res) {
 // Body : { decisions: [{ serviceId, valeur: true|false }, ...] }
 async function decider(req, res) {
   try {
-    const mcm = await moughataaDuMcm(req, res);
+    const mcm = await accesValidation(req, res);
     if (!mcm) return;
-    const fosa = await fosaDansMoughataa(mcm.moughataaId, req.params.etablissementId, res);
+    const fosa = await fosaAccessible(mcm, req.params.etablissementId, res);
     if (!fosa) return;
 
     const { decisions } = req.body || {};
