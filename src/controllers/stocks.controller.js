@@ -796,9 +796,21 @@ async function enregistrerDispensation(req, res) {
   if (!typeBeneficiaire || !typesValides.includes(typeBeneficiaire)) {
     return res.status(400).json({ erreur: "Type de bénéficiaire requis et invalide." });
   }
-  if (!beneficiaire?.trim()) {
-    return res.status(400).json({ erreur: "Le nom, téléphone ou code du bénéficiaire est requis." });
+  if (typeBeneficiaire !== "PATIENT" && !String(beneficiaire || "").trim()) {
+    return res.status(400).json({ erreur: "Le nom, t\u00e9l\u00e9phone ou code du b\u00e9n\u00e9ficiaire est requis." });
   }
+  // Code guichet : obligatoire pour VIH/hepatites/TB, facultatif sinon.
+  const { resoudreBeneficiaire } = require("../utils/codeGuichet");
+  const resolutionGuichet = await resoudreBeneficiaire(
+    prisma,
+    [produitId].filter(Boolean),
+    typeBeneficiaire,
+    beneficiaire
+  );
+  if (resolutionGuichet.erreur) {
+    return res.status(400).json({ erreur: resolutionGuichet.erreur });
+  }
+  const beneficiaireFinal = resolutionGuichet.beneficiaire;
 
   const { lotsChoisis, quantiteNonCouverte } = await selectionnerLotFEFO(produitId, etablissementId, Number(quantite));
   if (quantiteNonCouverte > 0) {
@@ -854,7 +866,7 @@ async function enregistrerDispensation(req, res) {
       produitId,
       quantite: Number(quantite),
       typeBeneficiaire,
-      beneficiaire: beneficiaire.trim(),
+      beneficiaire: beneficiaireFinal,
       utilisateurId,
     },
   });

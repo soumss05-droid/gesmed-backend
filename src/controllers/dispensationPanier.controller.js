@@ -1,5 +1,6 @@
 const prisma = require("../config/prisma");
 const { recalculerStatutStock } = require("./stocks.controller");
+const { resoudreBeneficiaire } = require("../utils/codeGuichet");
 
 function erreurMetier(message) {
   const e = new Error(message);
@@ -24,7 +25,7 @@ async function enregistrerDispensationPanier(req, res) {
     if (!typeBeneficiaire || !typesValides.includes(typeBeneficiaire)) {
       return res.status(400).json({ erreur: "Type de bénéficiaire requis et invalide." });
     }
-    if (!beneficiaire || !String(beneficiaire).trim()) {
+    if (typeBeneficiaire !== "PATIENT" && (!beneficiaire || !String(beneficiaire).trim())) {
       return res.status(400).json({ erreur: "Le nom, téléphone ou code du bénéficiaire est requis." });
     }
     if (!Array.isArray(lignes) || lignes.length === 0) {
@@ -46,6 +47,22 @@ async function enregistrerDispensationPanier(req, res) {
       else parProduit.set(cle, { produitId: l.produitId, quantite: q });
     }
     const lignesFusionnees = Array.from(parProduit.values());
+
+    // Code guichet : obligatoire pour VIH/hepatites/TB, facultatif sinon.
+    const idsProduitsGuichet = lignesFusionnees.map((l) => l.produitId).filter(Boolean);
+    if (idsProduitsGuichet.length !== lignesFusionnees.length) {
+      return res.status(400).json({ erreur: "Panier invalide." });
+    }
+    const resolutionGuichet = await resoudreBeneficiaire(
+      prisma,
+      idsProduitsGuichet,
+      typeBeneficiaire,
+      beneficiaire
+    );
+    if (resolutionGuichet.erreur) {
+      return res.status(400).json({ erreur: resolutionGuichet.erreur });
+    }
+    const beneficiaireFinal = resolutionGuichet.beneficiaire;
 
     const produits = await prisma.produit.findMany({
       where: { id: { in: lignesFusionnees.map((l) => l.produitId) } },
@@ -118,7 +135,7 @@ async function enregistrerDispensationPanier(req, res) {
               produitId,
               quantite,
               typeBeneficiaire,
-              beneficiaire: String(beneficiaire).trim(),
+              beneficiaire: beneficiaireFinal,
               utilisateurId,
             },
           });
