@@ -463,7 +463,7 @@ async function stockReseau(req, res) {
   let etablissementsCibles = [];
   const inclureHierarchie = { moughataa: { include: { drs: true } }, drs: true };
 
-  if (role === "ADMIN") {
+  if (role === "ADMIN" || role === "AUDITEUR") {
     etablissementsCibles = await prisma.etablissement.findMany({
       where: { type: { not: "WILAYA" } },
       orderBy: { nom: "asc" },
