@@ -1,4 +1,4 @@
-const { idsDispensationsAnnulees } = require("./dispensationsAnnulees.helper");
+﻿const { idsDispensationsAnnulees } = require("./dispensationsAnnulees.helper");
 const prisma = require("../config/prisma");
 const { perimetreEtablissementIds } = require("./stocks.controller");
 
@@ -530,7 +530,7 @@ async function ficheSituation(req, res) {
     const utilisables = composantes.filter((c) => c.score !== null);
     const poidsUtilises = utilisables.reduce((t, c) => t + c.poids, 0);
     const indiceGestion =
-      poidsUtilises > 0 ? arrondir(utilisables.reduce((t, c) => t + c.score * c.poids, 0) / poidsUtilises) : null;
+      tauxDisponibilite !== null && poidsUtilises > 0 ? arrondir(utilisables.reduce((t, c) => t + c.score * c.poids, 0) / poidsUtilises) : null;
     const performanceGestion = { indice: indiceGestion, composantes };
 
     // ---------- Synthese ----------
