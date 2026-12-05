@@ -991,19 +991,136 @@ async function rapportDispensations(req, res) {
     filtreDate.lte = fin;
   }
 
+  // Base : perimetre + dates + programme du coordinateur.
+  const whereBase = {
+    etablissementId: { in: idsVisibles },
+    statut: "ACTIVE",
+    ...(Object.keys(filtreDate).length ? { dateDispensation: filtreDate } : {}),
+    ...(filtreProgrammeId ? { produit: { programmeId: filtreProgrammeId } } : {}),
+  };
+
+  // Filtres optionnels, appliques dans la base de donnees.
+  const programmeDe = (categorie) => {
+    const c = String(categorie || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (c.startsWith("arv") || c.startsWith("tests rapides")) return "VIH";
+    if (c.startsWith("hepatites")) return "HEP";
+    if (c.startsWith("tb") || c.startsWith("cartouches")) return "TB";
+    if (c.startsWith("paludisme")) return "PALU";
+    if (c.startsWith("io -") || c.startsWith("io ")) return "IO";
+    return "AUTRES";
+  };
+  const TYPES_VALIDES = ["PATIENT", "LABORATOIRE", "MATERNITE", "SERVICE", "AUTRE"];
+  const CLES_PROGRAMMES = ["VIH", "HEP", "TB", "PALU", "IO", "AUTRES"];
+  const SANS_CODE = "Sans code";
+
+  const where = { ...whereBase };
+  const produitWhere = {};
+  if (filtreProgrammeId) produitWhere.programmeId = filtreProgrammeId;
+
+  const typeDemande = TYPES_VALIDES.includes(String(req.query.type || "")) ? String(req.query.type) : "";
+  const codeDemande = ["avec", "sans"].includes(String(req.query.code || "")) ? String(req.query.code) : "";
+  if (typeDemande) where.typeBeneficiaire = typeDemande;
+  if (codeDemande) {
+    if (typeDemande && typeDemande !== "PATIENT") {
+      where.id = "aucun";
+    } else {
+      where.typeBeneficiaire = "PATIENT";
+      where.beneficiaire = codeDemande === "sans" ? SANS_CODE : { not: SANS_CODE };
+    }
+  }
+
+  const programmeDemande = CLES_PROGRAMMES.includes(String(req.query.programme || "")) ? String(req.query.programme) : "";
+  if (programmeDemande) {
+    const cats = await prisma.produit.findMany({ distinct: ["categorie"], select: { categorie: true } });
+    const liste = cats.map((c) => c.categorie).filter((c) => c && programmeDe(c) === programmeDemande);
+    if (programmeDemande === "AUTRES") produitWhere.OR = [{ categorie: null }, { categorie: { in: liste } }];
+    else produitWhere.categorie = { in: liste };
+  }
+
+  const produitTexte = String(req.query.produit || "").trim();
+  if (produitTexte) produitWhere.nom = { contains: produitTexte, mode: "insensitive" };
+  if (Object.keys(produitWhere).length) where.produit = produitWhere;
+
+  const rechercheTexte = String(req.query.recherche || "").trim();
+  if (rechercheTexte) {
+    where.OR = [
+      { beneficiaire: { contains: rechercheTexte, mode: "insensitive" } },
+      { produit: { nom: { contains: rechercheTexte, mode: "insensitive" } } },
+      { utilisateur: { nomComplet: { contains: rechercheTexte, mode: "insensitive" } } },
+      { etablissement: { nom: { contains: rechercheTexte, mode: "insensitive" } } },
+    ];
+  }
+
+  let libelle;
+  if (!superviseur) libelle = etablissement ? etablissement.nom : null;
+  else if (fosaChoisie) libelle = fosaChoisie.nom;
+  else if (moughataaChoisie) libelle = "Moughataa : " + moughataaChoisie.nom;
+  else if (regionChoisie) libelle = "R\u00e9gion : " + regionChoisie.nom;
+  else libelle = "Toutes les formations sanitaires de votre p\u00e9rim\u00e8tre";
+
+  const inclusion = {
+    produit: true,
+    etablissement: { select: { nom: true } },
+    utilisateur: { select: { nomComplet: true } },
+  };
+  const versLigne = (d) => ({
+    id: d.id,
+    date: d.dateDispensation,
+    etablissementId: d.etablissementId,
+    etablissement: d.etablissement ? d.etablissement.nom : null,
+    produit: d.produit.nom,
+    categorie: d.produit.categorie,
+    quantite: d.quantite,
+    typeBeneficiaire: d.typeBeneficiaire,
+    beneficiaire: d.beneficiaire,
+    enregistrePar: d.utilisateur ? d.utilisateur.nomComplet : null,
+    montantTotal: d.montantTotal,
+  });
+
+  const pagine = req.query.page !== undefined && String(req.query.page) !== "";
+
+  // ---- Mode pagine : le serveur renvoie une page a la fois ----
+  if (pagine) {
+    const taille = Math.min(Math.max(parseInt(req.query.taille, 10) || 25, 1), 20000);
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const [total, agregat, lignesDb, groupes] = await Promise.all([
+      prisma.dispensation.count({ where }),
+      prisma.dispensation.aggregate({ where, _sum: { quantite: true } }),
+      prisma.dispensation.findMany({
+        where,
+        include: inclusion,
+        orderBy: { dateDispensation: "desc" },
+        skip: (page - 1) * taille,
+        take: taille,
+      }),
+      prisma.dispensation.groupBy({ by: ["produitId"], where: whereBase }),
+    ]);
+    const idsProduits = groupes.map((g) => g.produitId);
+    const produitsPerimetre = idsProduits.length
+      ? await prisma.produit.findMany({ where: { id: { in: idsProduits } }, select: { nom: true }, orderBy: { nom: "asc" } })
+      : [];
+
+    return res.json({
+      etablissement: libelle,
+      superviseur,
+      regions: superviseur ? regions : [],
+      moughataas: superviseur ? moughataas : [],
+      etablissements: superviseur ? fosaPerimetre : [],
+      produits: Array.from(new Set(produitsPerimetre.map((p) => p.nom))),
+      pagination: { page, taille, total, pages: Math.max(1, Math.ceil(total / taille)) },
+      tronque: false,
+      periode: { dateDebut: dateDebut || null, dateFin: dateFin || null },
+      totalDispensations: total,
+      totalQuantite: (agregat._sum && agregat._sum.quantite) || 0,
+      lignes: lignesDb.map(versLigne),
+    });
+  }
+
+  // ---- Mode complet (rapport des formations sanitaires) : comportement d'origine ----
   const LIMITE = 20000;
   const dispensations = await prisma.dispensation.findMany({
-    where: {
-      etablissementId: { in: idsVisibles },
-      statut: "ACTIVE",
-      ...(Object.keys(filtreDate).length ? { dateDispensation: filtreDate } : {}),
-      ...(filtreProgrammeId ? { produit: { programmeId: filtreProgrammeId } } : {}),
-    },
-    include: {
-      produit: true,
-      etablissement: { select: { nom: true } },
-      utilisateur: { select: { nomComplet: true } },
-    },
+    where,
+    include: inclusion,
     orderBy: { dateDispensation: "desc" },
     take: LIMITE,
   });
@@ -1023,13 +1140,6 @@ async function rapportDispensations(req, res) {
     p.nombre += 1; p.quantite += d.quantite; p.montantTotal += montant || 0;
   }
 
-  let libelle;
-  if (!superviseur) libelle = etablissement ? etablissement.nom : null;
-  else if (fosaChoisie) libelle = fosaChoisie.nom;
-  else if (moughataaChoisie) libelle = "Moughataa : " + moughataaChoisie.nom;
-  else if (regionChoisie) libelle = "R\u00e9gion : " + regionChoisie.nom;
-  else libelle = "Toutes les formations sanitaires de votre p\u00e9rim\u00e8tre";
-
   return res.json({
     etablissement: libelle,
     superviseur,
@@ -1044,19 +1154,7 @@ async function rapportDispensations(req, res) {
     nbSansPrix,
     parType: Object.values(parType),
     parProduit: Object.values(parProduit),
-    lignes: dispensations.map((d) => ({
-      id: d.id,
-      date: d.dateDispensation,
-      etablissementId: d.etablissementId,
-      etablissement: d.etablissement ? d.etablissement.nom : null,
-      produit: d.produit.nom,
-      categorie: d.produit.categorie,
-      quantite: d.quantite,
-      typeBeneficiaire: d.typeBeneficiaire,
-      beneficiaire: d.beneficiaire,
-      enregistrePar: d.utilisateur ? d.utilisateur.nomComplet : null,
-      montantTotal: d.montantTotal,
-    })),
+    lignes: dispensations.map(versLigne),
   });
 }
 
