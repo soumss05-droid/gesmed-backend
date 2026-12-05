@@ -907,8 +907,52 @@ async function enregistrerDispensation(req, res) {
 // d'un autre.
 async function rapportDispensations(req, res) {
   const { etablissementId, role } = req.utilisateur;
-  if (role !== "FORMATION_SANITAIRE") {
-    return res.status(403).json({ erreur: "Seule une formation sanitaire peut consulter ce rapport." });
+  const ROLES_PERMIS = ["FORMATION_SANITAIRE", "MEDECIN_CHEF_MOUGHATAA", "DIRECTEUR_DRS", "GAS_PROGRAMME_NATIONAL", "ADMIN"];
+  if (!ROLES_PERMIS.includes(role)) {
+    return res.status(403).json({ erreur: "Le rapport de dispensation n'est pas disponible pour votre r\u00f4le." });
+  }
+
+  const etablissement = etablissementId
+    ? await prisma.etablissement.findUnique({ where: { id: etablissementId } })
+    : null;
+  if (role !== "ADMIN" && !etablissement) {
+    return res.status(403).json({ erreur: "Aucun \u00e9tablissement rattach\u00e9 \u00e0 votre compte." });
+  }
+
+  // Perimetre de visibilite selon le role.
+  let filtreFs = null;
+  let filtreProgrammeId = null;
+  const superviseur = role !== "FORMATION_SANITAIRE";
+
+  if (role === "FORMATION_SANITAIRE") {
+    filtreFs = { id: etablissementId };
+  } else if (role === "MEDECIN_CHEF_MOUGHATAA") {
+    if (!etablissement.moughataaId) return res.status(403).json({ erreur: "Aucune moughataa rattach\u00e9e \u00e0 votre compte." });
+    filtreFs = { type: "FORMATION_SANITAIRE", moughataaId: etablissement.moughataaId };
+  } else if (role === "DIRECTEUR_DRS") {
+    if (!etablissement.drsId) return res.status(403).json({ erreur: "Aucune DRS rattach\u00e9e \u00e0 votre compte." });
+    filtreFs = { type: "FORMATION_SANITAIRE", drsId: etablissement.drsId };
+  } else if (role === "GAS_PROGRAMME_NATIONAL") {
+    filtreFs = { type: "FORMATION_SANITAIRE" };
+    filtreProgrammeId = etablissement.programmeId || null;
+  } else {
+    filtreFs = { type: "FORMATION_SANITAIRE" };
+  }
+
+  const fosaPerimetre = await prisma.etablissement.findMany({
+    where: filtreFs,
+    select: { id: true, nom: true },
+    orderBy: { nom: "asc" },
+  });
+  let idsVisibles = fosaPerimetre.map((f) => f.id);
+
+  // Un superviseur peut restreindre a une seule formation sanitaire de son perimetre.
+  let fosaChoisie = null;
+  const demande = req.query.etablissementId ? String(req.query.etablissementId) : "";
+  if (superviseur && demande) {
+    fosaChoisie = fosaPerimetre.find((f) => f.id === demande) || null;
+    if (!fosaChoisie) return res.status(403).json({ erreur: "Cet \u00e9tablissement n'est pas dans votre p\u00e9rim\u00e8tre." });
+    idsVisibles = [fosaChoisie.id];
   }
 
   const { dateDebut, dateFin } = req.query;
@@ -916,72 +960,71 @@ async function rapportDispensations(req, res) {
   if (dateDebut) filtreDate.gte = new Date(dateDebut);
   if (dateFin) {
     const fin = new Date(dateFin);
-    fin.setHours(23, 59, 59, 999); // Inclut toute la journée de fin.
+    fin.setHours(23, 59, 59, 999);
     filtreDate.lte = fin;
   }
 
-  const etablissement = await prisma.etablissement.findUnique({
-    where: { id: etablissementId },
-    select: { nom: true },
-  });
-
+  const LIMITE = 20000;
   const dispensations = await prisma.dispensation.findMany({
     where: {
-      etablissementId,
+      etablissementId: { in: idsVisibles },
       statut: "ACTIVE",
-      ...(Object.keys(filtreDate).length > 0 ? { dateDispensation: filtreDate } : {}),
+      ...(Object.keys(filtreDate).length ? { dateDispensation: filtreDate } : {}),
+      ...(filtreProgrammeId ? { produit: { programmeId: filtreProgrammeId } } : {}),
     },
-    include: { produit: true, utilisateur: { select: { nomComplet: true } } },
+    include: {
+      produit: true,
+      etablissement: { select: { nom: true } },
+      utilisateur: { select: { nomComplet: true } },
+    },
     orderBy: { dateDispensation: "desc" },
+    take: LIMITE,
   });
 
-  // Prix des dispensations : valeurs figees a l'enregistrement (vides pour les anciennes).
-  const montantDe = (d) => (d.montantTotal === null || d.montantTotal === undefined ? null : Number(d.montantTotal));
-  let montantGeneral = 0;
+  let montantTotalGeneral = 0;
   let nbSansPrix = 0;
-  for (const d of dispensations) {
-    const m = montantDe(d);
-    if (m === null) nbSansPrix += 1;
-    else montantGeneral += m;
-  }
-  montantGeneral = Math.round(montantGeneral * 100) / 100;
-
+  let totalQuantite = 0;
   const parType = {};
   const parProduit = {};
-  let totalQuantite = 0;
-
   for (const d of dispensations) {
+    const montant = d.montantTotal === null || d.montantTotal === undefined ? null : Number(d.montantTotal);
+    if (montant === null) nbSansPrix += 1; else montantTotalGeneral += montant;
     totalQuantite += d.quantite;
-
-    if (!parType[d.typeBeneficiaire]) parType[d.typeBeneficiaire] = { nombre: 0, quantite: 0 };
-    parType[d.typeBeneficiaire].nombre += 1;
-    parType[d.typeBeneficiaire].quantite += d.quantite;
-
-    if (!parProduit[d.produit.nom]) parProduit[d.produit.nom] = 0;
-    parProduit[d.produit.nom] += d.quantite;
+    const t = (parType[d.typeBeneficiaire] = parType[d.typeBeneficiaire] || { typeBeneficiaire: d.typeBeneficiaire, nombre: 0, quantite: 0, montantTotal: 0 });
+    t.nombre += 1; t.quantite += d.quantite; t.montantTotal += montant || 0;
+    const p = (parProduit[d.produitId] = parProduit[d.produitId] || { produitId: d.produitId, produit: d.produit.nom, categorie: d.produit.categorie, nombre: 0, quantite: 0, montantTotal: 0 });
+    p.nombre += 1; p.quantite += d.quantite; p.montantTotal += montant || 0;
   }
 
+  let libelle;
+  if (!superviseur) libelle = etablissement ? etablissement.nom : null;
+  else if (fosaChoisie) libelle = fosaChoisie.nom;
+  else libelle = "Toutes les formations sanitaires de votre p\u00e9rim\u00e8tre";
+
   return res.json({
-    etablissement: etablissement?.nom || null,
+    etablissement: libelle,
+    superviseur,
+    etablissements: superviseur ? fosaPerimetre : [],
+    tronque: dispensations.length >= LIMITE,
     periode: { dateDebut: dateDebut || null, dateFin: dateFin || null },
     totalDispensations: dispensations.length,
     totalQuantite,
-    montantTotalGeneral: montantGeneral,
+    montantTotalGeneral,
     nbSansPrix,
-    parType: Object.entries(parType).map(([type, v]) => ({ type, ...v })),
-    parProduit: Object.entries(parProduit)
-      .map(([produit, quantite]) => ({ produit, quantite }))
-      .sort((a, b) => b.quantite - a.quantite),
+    parType: Object.values(parType),
+    parProduit: Object.values(parProduit),
     lignes: dispensations.map((d) => ({
       id: d.id,
       date: d.dateDispensation,
+      etablissementId: d.etablissementId,
+      etablissement: d.etablissement ? d.etablissement.nom : null,
       produit: d.produit.nom,
-      categorie: d.produit.categorie || null,
+      categorie: d.produit.categorie,
       quantite: d.quantite,
       typeBeneficiaire: d.typeBeneficiaire,
       beneficiaire: d.beneficiaire,
-      enregistrePar: d.utilisateur?.nomComplet || null,
-      montantTotal: montantDe(d),
+      enregistrePar: d.utilisateur ? d.utilisateur.nomComplet : null,
+      montantTotal: d.montantTotal,
     })),
   });
 }

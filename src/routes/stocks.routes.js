@@ -1,4 +1,4 @@
-const express = require("express");
+﻿const express = require("express");
 const { authentifier } = require("../middleware/auth");
 const { autoriser } = require("../middleware/authorize");
 const {
@@ -27,7 +27,7 @@ router.get("/dmm-propre", authentifier, dmmPropre);
 router.get("/commande-suggeree", authentifier, commandeSuggeree);
 router.get("/croisement", authentifier, croisementStock);
 router.get("/performance-moughataa", authentifier, performanceMoughataa);
-router.get("/dispensation/rapport", authentifier, autoriser("FORMATION_SANITAIRE"), rapportDispensations);
+router.get("/dispensation/rapport", authentifier, autoriser("FORMATION_SANITAIRE", "MEDECIN_CHEF_MOUGHATAA", "DIRECTEUR_DRS", "GAS_PROGRAMME_NATIONAL", "ADMIN"), rapportDispensations);
 router.get("/justifications-requises", authentifier, justificationsRequises);
 router.get("/justification/:produitId", authentifier, historiqueJustifications);
 router.post("/justification", authentifier, justifierStock);
