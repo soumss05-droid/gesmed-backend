@@ -48,6 +48,7 @@ function calculerScore(c) {
     points: c.num,
     pointsEligibles: c.el,
     pointsTotal: c.tot,
+      pointsHorsProgrammation: c.hors || 0,
     couvertureEligibles: pourcentage(c.num, c.el),
     couvertureTotale: pourcentage(c.num, c.tot),
   };
@@ -77,7 +78,7 @@ async function mesServices(req, res) {
 
     const offreParService = new Map(offres.map((o) => [o.serviceId, o]));
     const eligibleIds = new Set(eligibilites.map((e) => e.serviceId));
-    const cumul = { off: { num: 0, el: 0, tot: 0 }, prov: { num: 0, el: 0, tot: 0 } };
+    const cumul = { off: { num: 0, el: 0, tot: 0, hors: 0 }, prov: { num: 0, el: 0, tot: 0, hors: 0 } };
 
     // Regroupement programme > groupe > services, dans l'ordre d'affichage.
     const programmes = [];
@@ -101,12 +102,15 @@ async function mesServices(req, res) {
       const provisoire = offre ? (statut === "EN_ATTENTE" ? offre.offert : officiel) : false;
       cumul.off.tot += poids;
       cumul.prov.tot += poids;
-      if (eligible) {
-        cumul.off.el += poids;
-        cumul.prov.el += poids;
-        if (officiel === true) cumul.off.num += poids;
-        if (provisoire === true) cumul.prov.num += poids;
-      }
+      // Un service offert pour lequel la FOSA n'est pas eligible gagne quand meme le point :
+      // il devient eligible automatiquement (numerateur et denominateur).
+      // L'eligibilite donnee par le programme reste un plancher : elle ne baisse jamais.
+      if (eligible || officiel === true) cumul.off.el += poids;
+      if (eligible || provisoire === true) cumul.prov.el += poids;
+      if (officiel === true) cumul.off.num += poids;
+      if (provisoire === true) cumul.prov.num += poids;
+      if (!eligible && officiel === true) cumul.off.hors += poids;
+      if (!eligible && provisoire === true) cumul.prov.hors += poids;
       groupe.services.push({
         id: s.id,
         nom: s.nom,
@@ -114,7 +118,7 @@ async function mesServices(req, res) {
         offert: offre ? offre.offert : null, // null = non renseigné
         misAJourLe: offre ? offre.updatedAt : null,
         poids,
-        eligible,
+        eligible: eligible || provisoire === true,
         statut,
         officiel,
       });
