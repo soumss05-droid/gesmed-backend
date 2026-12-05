@@ -941,18 +941,45 @@ async function rapportDispensations(req, res) {
 
   const fosaPerimetre = await prisma.etablissement.findMany({
     where: filtreFs,
-    select: { id: true, nom: true },
+    select: { id: true, nom: true, drsId: true, moughataaId: true },
     orderBy: { nom: "asc" },
   });
+
+  // Regions et moughataas du perimetre (pour les filtres de l'ecran).
+  const idsDrs = Array.from(new Set(fosaPerimetre.map((f) => f.drsId).filter(Boolean)));
+  const idsMoughataas = Array.from(new Set(fosaPerimetre.map((f) => f.moughataaId).filter(Boolean)));
+  const regions = idsDrs.length
+    ? await prisma.drs.findMany({ where: { id: { in: idsDrs } }, select: { id: true, nom: true }, orderBy: { nom: "asc" } })
+    : [];
+  const moughataas = idsMoughataas.length
+    ? await prisma.moughataa.findMany({ where: { id: { in: idsMoughataas } }, select: { id: true, nom: true, drsId: true }, orderBy: { nom: "asc" } })
+    : [];
+
   let idsVisibles = fosaPerimetre.map((f) => f.id);
 
-  // Un superviseur peut restreindre a une seule formation sanitaire de son perimetre.
+  // Un superviseur peut restreindre a une region, une moughataa ou une seule
+  // formation sanitaire de son perimetre (tout choix hors perimetre est refuse).
   let fosaChoisie = null;
-  const demande = req.query.etablissementId ? String(req.query.etablissementId) : "";
-  if (superviseur && demande) {
-    fosaChoisie = fosaPerimetre.find((f) => f.id === demande) || null;
-    if (!fosaChoisie) return res.status(403).json({ erreur: "Cet \u00e9tablissement n'est pas dans votre p\u00e9rim\u00e8tre." });
-    idsVisibles = [fosaChoisie.id];
+  let regionChoisie = null;
+  let moughataaChoisie = null;
+  if (superviseur) {
+    const demande = req.query.etablissementId ? String(req.query.etablissementId) : "";
+    const demandeDrs = req.query.drsId ? String(req.query.drsId) : "";
+    const demandeMoughataa = req.query.moughataaId ? String(req.query.moughataaId) : "";
+    if (demande) {
+      fosaChoisie = fosaPerimetre.find((f) => f.id === demande) || null;
+      if (!fosaChoisie) return res.status(403).json({ erreur: "Cet \u00e9tablissement n'est pas dans votre p\u00e9rim\u00e8tre." });
+      idsVisibles = [fosaChoisie.id];
+    } else if (demandeDrs || demandeMoughataa) {
+      regionChoisie = demandeDrs ? regions.find((r) => r.id === demandeDrs) || null : null;
+      moughataaChoisie = demandeMoughataa ? moughataas.find((m) => m.id === demandeMoughataa) || null : null;
+      if ((demandeDrs && !regionChoisie) || (demandeMoughataa && !moughataaChoisie)) {
+        return res.status(403).json({ erreur: "Cette zone n'est pas dans votre p\u00e9rim\u00e8tre." });
+      }
+      idsVisibles = fosaPerimetre
+        .filter((f) => (!demandeDrs || f.drsId === demandeDrs) && (!demandeMoughataa || f.moughataaId === demandeMoughataa))
+        .map((f) => f.id);
+    }
   }
 
   const { dateDebut, dateFin } = req.query;
@@ -999,11 +1026,15 @@ async function rapportDispensations(req, res) {
   let libelle;
   if (!superviseur) libelle = etablissement ? etablissement.nom : null;
   else if (fosaChoisie) libelle = fosaChoisie.nom;
+  else if (moughataaChoisie) libelle = "Moughataa : " + moughataaChoisie.nom;
+  else if (regionChoisie) libelle = "R\u00e9gion : " + regionChoisie.nom;
   else libelle = "Toutes les formations sanitaires de votre p\u00e9rim\u00e8tre";
 
   return res.json({
     etablissement: libelle,
     superviseur,
+    regions: superviseur ? regions : [],
+    moughataas: superviseur ? moughataas : [],
     etablissements: superviseur ? fosaPerimetre : [],
     tronque: dispensations.length >= LIMITE,
     periode: { dateDebut: dateDebut || null, dateFin: dateFin || null },
