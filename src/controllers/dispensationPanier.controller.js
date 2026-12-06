@@ -2,6 +2,43 @@ const prisma = require("../config/prisma");
 const { recalculerStatutStock } = require("./stocks.controller");
 const { resoudreBeneficiaire } = require("../utils/codeGuichet");
 
+// Date reelle de saisie (envoi differe) : acceptee si valide, pas dans le futur et pas plus vieille que 30 jours.
+function dateReelleDispensation(valeur) {
+  if (!valeur) return null;
+  const d = new Date(valeur);
+  if (Number.isNaN(d.getTime())) return null;
+  const maintenant = Date.now();
+  if (d.getTime() > maintenant + 5 * 60 * 1000) return null;
+  if (d.getTime() < maintenant - 30 * 24 * 3600 * 1000) return null;
+  return d;
+}
+
+// Dispensations deja enregistrees pour un identifiant d'envoi (envoi differe repete).
+async function dispensationsExistantes(clientId, etablissementId) {
+  const lignes = await prisma.dispensation.findMany({
+    where: { clientId, etablissementId },
+    include: { produit: { select: { nom: true } } },
+    orderBy: { numero: "asc" },
+  });
+  return lignes.map((d) => {
+    const { produit, ...reste } = d;
+    return { ...reste, nomProduit: produit.nom, prixUnitaireMoyen: d.prixUnitaire };
+  });
+}
+
+function reponseDejaEnregistree(res, existantes) {
+  const sansPrix = existantes.some((d) => d.montantTotal === null || d.montantTotal === undefined);
+  const montantTotalPanier = sansPrix
+    ? null
+    : Math.round(existantes.reduce((s, d) => s + Number(d.montantTotal), 0) * 100) / 100;
+  return res.status(200).json({
+    message: "Dispensation d\u00e9j\u00e0 enregistr\u00e9e.",
+    dispensations: existantes,
+    montantTotalPanier,
+    dejaEnregistre: true,
+  });
+}
+
 function erreurMetier(message) {
   const e = new Error(message);
   e.metier = true;
@@ -13,13 +50,17 @@ function erreurMetier(message) {
 // Enregistre une dispensation par produit (meme beneficiaire), toutes ensemble ou aucune.
 // Memes regles que la dispensation simple : lots FEFO, marge selon le niveau, prix fige.
 async function enregistrerDispensationPanier(req, res) {
+  let clientIdPourReprise = null;
   try {
     const { etablissementId, utilisateurId, role } = req.utilisateur;
     if (role !== "FORMATION_SANITAIRE") {
       return res.status(403).json({ erreur: "Seule une formation sanitaire peut enregistrer une dispensation." });
     }
 
-    const { lignes, typeBeneficiaire, beneficiaire } = req.body || {};
+    const { lignes, typeBeneficiaire, beneficiaire, clientId: clientIdBrut, dateDispensation: dateBrute } = req.body || {};
+    const clientId = typeof clientIdBrut === "string" && /^[A-Za-z0-9-]{8,64}$/.test(clientIdBrut.trim()) ? clientIdBrut.trim() : null;
+    clientIdPourReprise = clientId;
+    const dateSaisie = dateReelleDispensation(dateBrute);
 
     const typesValides = ["PATIENT", "LABORATOIRE", "MATERNITE", "SERVICE"];
     if (!typeBeneficiaire || !typesValides.includes(typeBeneficiaire)) {
@@ -35,6 +76,12 @@ async function enregistrerDispensationPanier(req, res) {
       return res.status(400).json({ erreur: "Le panier est limité à 50 lignes." });
     }
 
+    // Envoi differe : si ce panier a deja ete enregistre, on renvoie l'existant sans rien recreer.
+    if (clientId) {
+      const existantes = await dispensationsExistantes(clientId, etablissementId);
+      if (existantes.length > 0) return reponseDejaEnregistree(res, existantes);
+    }
+
     // Fusion des doublons : un meme produit saisi deux fois est additionne.
     const parProduit = new Map();
     for (const l of lignes) {
@@ -48,7 +95,7 @@ async function enregistrerDispensationPanier(req, res) {
     }
     const lignesFusionnees = Array.from(parProduit.values());
 
-    // Code guichet : obligatoire pour VIH/hepatites/TB, facultatif sinon.
+    // Code du patient : obligatoire pour ARV, TPT et cotrimoxazole, facultatif sinon.
     const idsProduitsGuichet = lignesFusionnees.map((l) => l.produitId).filter(Boolean);
     if (idsProduitsGuichet.length !== lignesFusionnees.length) {
       return res.status(400).json({ erreur: "Panier invalide." });
@@ -136,6 +183,8 @@ async function enregistrerDispensationPanier(req, res) {
               quantite,
               typeBeneficiaire,
               beneficiaire: beneficiaireFinal,
+              clientId,
+              ...(dateSaisie ? { dateDispensation: dateSaisie } : {}),
               utilisateurId,
             },
           });
@@ -186,6 +235,15 @@ async function enregistrerDispensationPanier(req, res) {
       montantTotalPanier,
     });
   } catch (e) {
+    if (e && e.code === "P2002" && clientIdPourReprise) {
+      try {
+        const existantes = await dispensationsExistantes(clientIdPourReprise, req.utilisateur.etablissementId);
+        if (existantes.length > 0) return reponseDejaEnregistree(res, existantes);
+        return res.status(409).json({ erreur: "Identifiant d'envoi d\u00e9j\u00e0 utilis\u00e9." });
+      } catch (e2) {
+        console.error("Reprise apres doublon impossible :", e2.message);
+      }
+    }
     if (e && e.metier) return res.status(400).json({ erreur: e.message });
     console.error("Erreur dispensation panier :", e);
     return res.status(500).json({ erreur: "Erreur serveur lors de l'enregistrement de la dispensation." });
