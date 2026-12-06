@@ -505,6 +505,8 @@ model Dispensation {
   montantTotal      Decimal?            @map("montant_total") @db.Decimal(14, 2)
   prixUnitaire      Decimal?            @map("prix_unitaire") @db.Decimal(12, 2)
   margePourcent     Decimal?            @map("marge_pourcent") @db.Decimal(5, 2)
+  clientId          String?             @map("client_id")
+  @@unique([clientId, produitId])
   @@map("dispensations")
 }
 
