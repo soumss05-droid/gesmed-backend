@@ -211,6 +211,10 @@ async function justifierStock(req, res) {
 // rupture/surstock qui attendent encore une justification pour l'épisode en
 // cours — à utiliser pour afficher un bandeau d'alerte bloquant côté client.
 async function justificationsRequises(req, res) {
+  // justification : ADMIN/AUDITEUR exemptes (ils ne gerent aucun etablissement).
+  if (req.utilisateur.role === "ADMIN" || req.utilisateur.role === "AUDITEUR") {
+    return res.json([]);
+  }
   const { etablissementId } = req.utilisateur;
   const resultat = await produitsNonJustifies(etablissementId);
   return res.json(resultat);
