@@ -442,19 +442,25 @@ async function ficheSituation(req, res) {
         cumulProv.tot += poids;
         prog.tot += poids;
         if (enAttente) reponsesEnAttente += 1;
-        if (eligible) {
+        // Regle alignee sur l'ecran de saisie : un service offert devient eligible
+        // (numerateur et denominateur) ; l'eligibilite du programme reste un plancher.
+        const eligibleOff = eligible || officiel === true;
+        const eligibleProv = eligible || provisoire === true;
+        if (eligibleOff) {
           cumulOff.el += poids;
-          cumulProv.el += poids;
           prog.el += poids;
           c.el += poids;
-          if (!offre) servicesNonRenseignes += 1;
           if (officiel === true) {
             cumulOff.num += poids;
             prog.num += poids;
             c.num += poids;
           }
+        }
+        if (eligibleProv) {
+          cumulProv.el += poids;
           if (provisoire === true) cumulProv.num += poids;
         }
+        if (eligible && !offre) servicesNonRenseignes += 1;
       }
       if (c.el > 0) {
         scoresFosa.push({ etablissementId: f.id, nom: f.nom, couverture: pctOffre(c.num, c.el), points: c.num, pointsEligibles: c.el });
