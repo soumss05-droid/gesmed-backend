@@ -22,6 +22,7 @@ const router = express.Router();
 router.get("/", authentifier, listerStocks);
 router.get("/reseau", authentifier, stockReseau);
 router.get("/carte", authentifier, require("../controllers/carte.controller").carteStocks);
+router.get("/lots-connus", authentifier, require("../controllers/lotsConnus.controller").lotsConnus);
 router.get("/cmm", authentifier, calculerCmm);
 router.get("/dmm-propre", authentifier, dmmPropre);
 router.get("/commande-suggeree", authentifier, commandeSuggeree);

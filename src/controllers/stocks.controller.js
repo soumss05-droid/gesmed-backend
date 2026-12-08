@@ -252,7 +252,40 @@ async function historiqueJustifications(req, res) {
 // lot est unique par établissement, sa péremption invariante). Sans cette
 // vérification, la deuxième réception d'un même lot échouait avec une
 // erreur de contrainte non gérée.
-async function creerOuIncrementerLot({ produitId, etablissementId, numeroLot, datePeremption, quantite, fournisseur, prixUnitaire, note, dateReception }) {
+// Regles de saisie des numeros de lot (saisie utilisateur).
+// normaliser : nettoie les espaces et met en majuscules.
+// verifierPeremption : refuse une date differente pour un lot deja connu.
+// La recherche du lot existant ignore la casse.
+function normaliserNumeroLot(valeur) {
+  return String(valeur === undefined || valeur === null ? "" : valeur).trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+function jourLot(date) {
+  const p = new Date(date).toISOString().slice(0, 10).split("-");
+  return p[2] + "/" + p[1] + "/" + p[0];
+}
+
+async function creerOuIncrementerLot(params) {
+  const { etablissementId, produitId, datePeremption, normaliser, verifierPeremption } = params;
+  let numeroLot = params.numeroLot;
+  if (normaliser) numeroLot = normaliserNumeroLot(numeroLot);
+  if (numeroLot) {
+    const connu = await prisma.lot.findFirst({
+      where: { etablissementId, numeroLot: { equals: numeroLot, mode: "insensitive" } },
+    });
+    if (connu) {
+      if (verifierPeremption && connu.produitId === produitId && datePeremption && !isNaN(new Date(datePeremption).getTime())) {
+        if (jourLot(connu.datePeremption) !== jourLot(datePeremption)) {
+          throw new Error("Le lot \"" + connu.numeroLot + "\" est d\u00e9j\u00e0 enregistr\u00e9 avec la date de p\u00e9remption " + jourLot(connu.datePeremption) + ". Une date diff\u00e9rente (" + jourLot(datePeremption) + ") n'est pas accept\u00e9e : v\u00e9rifiez le num\u00e9ro de lot ou la date.");
+        }
+      }
+      numeroLot = connu.numeroLot;
+    }
+  }
+  return creerOuIncrementerLotBrut({ ...params, numeroLot });
+}
+
+async function creerOuIncrementerLotBrut({ produitId, etablissementId, numeroLot, datePeremption, quantite, fournisseur, prixUnitaire, note, dateReception }) {
   const lotExistant = await prisma.lot.findUnique({
     where: { etablissementId_numeroLot: { etablissementId, numeroLot } },
   });
@@ -679,6 +712,8 @@ async function entreeStock(req, res) {
   let lot;
   try {
     lot = await creerOuIncrementerLot({
+      normaliser: true,
+      verifierPeremption: true,
       produitId,
       etablissementId,
       numeroLot,
