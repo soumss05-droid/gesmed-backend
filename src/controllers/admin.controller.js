@@ -326,7 +326,7 @@ async function listerTousLesLots(req, res) {
   const lots = await prisma.lot.findMany({
     where: { quantite: { gt: 0 } },
     include: {
-      produit: { select: { id: true, nom: true } },
+      produit: { select: { id: true, nom: true, categorie: true, programme: { select: { id: true, nom: true } } } },
       etablissement: {
         select: {
           id: true,
