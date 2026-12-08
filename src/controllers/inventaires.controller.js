@@ -75,13 +75,25 @@ async function creerInventaire(req, res) {
   // à jour.
   const nouveauxLotsParLigne = new Map();
   for (const ligne of lignesNouveauLot) {
+    // Numero de lot normalise (espaces nettoyes, majuscules) ; recherche insensible a la casse.
+    const numeroNormalise = String(ligne.numeroLot || "").trim().replace(/\s+/g, " ").toUpperCase();
+    const dejaLa = await prisma.lot.findFirst({
+      where: { etablissementId, numeroLot: { equals: numeroNormalise, mode: "insensitive" } },
+    });
+    if (dejaLa) {
+      const jour = new Date(dejaLa.datePeremption).toISOString().slice(0, 10).split("-").reverse().join("/");
+      return res.status(409).json({
+        erreur:
+          "Le num\u00e9ro de lot \"" + dejaLa.numeroLot + "\" existe d\u00e9j\u00e0 dans votre \u00e9tablissement (p\u00e9remption " + jour + "). Comptez-le sur sa ligne existante au lieu de l'ajouter comme nouveau lot.",
+      });
+    }
     let nouveauLot;
     try {
       nouveauLot = await prisma.lot.create({
         data: {
           produitId: ligne.produitId,
           etablissementId,
-          numeroLot: ligne.numeroLot,
+          numeroLot: numeroNormalise,
           datePeremption: new Date(ligne.datePeremption),
           quantite: 0,
         },
