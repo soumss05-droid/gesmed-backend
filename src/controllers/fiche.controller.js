@@ -381,8 +381,11 @@ async function ficheSituation(req, res) {
 
     // ---------- Offre de service (scores ponderes par le poids de chaque service) ----------
     const pctOffre = (n, d) => (d > 0 ? Math.round((n * 1000) / d) / 10 : null);
+        // Roles nationaux dont le perimetre de stock ne contient aucune formation sanitaire :
+    // pour l'offre de service, ils voient toutes les formations sanitaires actives du reseau.
+    const ROLES_OFFRE_RESEAU = ["GAS_PROGRAMME_NATIONAL", "GESTIONNAIRE_CAMEC"];
     const fosas = await prisma.etablissement.findMany({
-      where: { type: "FORMATION_SANITAIRE", actif: true, ...(ids ? { id: { in: ids } } : {}) },
+      where: { type: "FORMATION_SANITAIRE", actif: true, ...(ids && !ROLES_OFFRE_RESEAU.includes(role) ? { id: { in: ids } } : {}) },
       select: { id: true, nom: true },
     });
     const fosaIds = fosas.map((f) => f.id);
