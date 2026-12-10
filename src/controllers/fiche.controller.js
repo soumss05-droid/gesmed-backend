@@ -42,19 +42,26 @@ async function ficheSituation(req, res) {
     const dansTroisMois = new Date(maintenant.getTime() + 90 * JOUR);
     const parMois = duree > 62 * JOUR;
 
-    const ids = await perimetreEtablissementIds(etablissementId, role);
+    const ids = role === "GAS_PROGRAMME_NATIONAL" ? null : await perimetreEtablissementIds(etablissementId, role);
     const filtreEtab = ids ? { etablissementId: { in: ids } } : {};
     const filtreRequisitions = ids
       ? { OR: [{ etablissementDemandeurId: { in: ids } }, { niveauActuelId: etablissementId }] }
       : {};
 
+        // GAS de programme national : perimetre = tout le reseau (CAMEC comprise), limite aux produits et services de son programme.
+    const estGasNational = role === "GAS_PROGRAMME_NATIONAL";
+    const moiProgramme = estGasNational
+      ? await prisma.etablissement.findUnique({ where: { id: etablissementId }, select: { programmeId: true } })
+      : null;
+    const programmeNational = moiProgramme ? moiProgramme.programmeId : null;
+    const filtreProduit = programmeNational ? { produit: { programmeId: programmeNational } } : {};
     const annuleesIds = await idsDispensationsAnnulees();
     const [structure, stocks, mouvements, lotsAVenir, lotsPerimes, requisitions] = await Promise.all([
       etablissementId
         ? prisma.etablissement.findUnique({ where: { id: etablissementId }, select: { nom: true, type: true } })
         : Promise.resolve(null),
       prisma.stock.findMany({
-        where: filtreEtab,
+        where: { ...filtreEtab, ...filtreProduit },
         include: {
           produit: { select: { id: true, nom: true, unite: true } },
           etablissement: { select: { id: true, nom: true, type: true } },
@@ -65,7 +72,7 @@ async function ficheSituation(req, res) {
           dateMouvement: { gte: depart },
           type: { in: ["ENTREE", "SORTIE"] },
           ...(annuleesIds.length > 0 ? { OR: [{ referenceId: null }, { referenceId: { notIn: annuleesIds } }] } : {}),
-          lot: filtreEtab,
+          lot: { ...filtreEtab, ...filtreProduit },
         },
         select: {
           type: true,
@@ -76,13 +83,13 @@ async function ficheSituation(req, res) {
         },
       }),
       prisma.lot.findMany({
-        where: { ...filtreEtab, quantite: { gt: 0 }, datePeremption: { gte: maintenant, lte: dansTroisMois } },
+        where: { ...filtreEtab, ...filtreProduit, quantite: { gt: 0 }, datePeremption: { gte: maintenant, lte: dansTroisMois } },
         include: { produit: { select: { nom: true } }, etablissement: { select: { nom: true } } },
         orderBy: { datePeremption: "asc" },
         take: 500,
       }),
       prisma.lot.findMany({
-        where: { ...filtreEtab, quantite: { gt: 0 }, datePeremption: { lt: maintenant } },
+        where: { ...filtreEtab, ...filtreProduit, quantite: { gt: 0 }, datePeremption: { lt: maintenant } },
         include: { produit: { select: { nom: true } }, etablissement: { select: { nom: true } } },
         orderBy: { datePeremption: "asc" },
         take: 500,
@@ -91,6 +98,7 @@ async function ficheSituation(req, res) {
         where: {
           AND: [
             filtreRequisitions,
+            ...(programmeNational ? [{ lignes: { some: { produit: { programmeId: programmeNational } } } }] : []),
             { OR: [{ statut: { in: STATUTS_OUVERTS } }, { statut: "CLOTUREE", dateDerniereMaj: { gte: debut } }] },
           ],
         },
@@ -394,7 +402,7 @@ async function ficheSituation(req, res) {
         ? [[], [], []]
         : await Promise.all([
             prisma.serviceProgramme.findMany({
-              where: { actif: true },
+              where: { actif: true, ...(programmeNational ? { programmeId: programmeNational } : {}) },
               select: { id: true, poids: true, programme: { select: { code: true, nom: true } } },
             }),
             prisma.offreService.findMany({
