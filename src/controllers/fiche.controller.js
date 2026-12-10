@@ -64,7 +64,7 @@ async function ficheSituation(req, res) {
         where: { ...filtreEtab, ...filtreProduit },
         include: {
           produit: { select: { id: true, nom: true, unite: true } },
-          etablissement: { select: { id: true, nom: true, type: true } },
+          etablissement: { select: { id: true, nom: true, type: true, drsId: true, moughataa: { select: { drsId: true } } } },
         },
       }),
       prisma.mouvementStock.findMany({
@@ -201,6 +201,10 @@ async function ficheSituation(req, res) {
         joursRuptureMax: null,
       };
       p.stock += s.quantiteTotale;
+      // Repartition par wilaya (la CAMEC est comptee a part).
+      const cleWilaya = s.etablissement.type === "CAMEC" ? "CAMEC" : s.etablissement.drsId || (s.etablissement.moughataa && s.etablissement.moughataa.drsId) || "SANS";
+      p.parWilaya = p.parWilaya || {};
+      p.parWilaya[cleWilaya] = (p.parWilaya[cleWilaya] || 0) + s.quantiteTotale;
       p.seuilMin += s.seuilMin;
       p.structures += 1;
       if (s.statut === "RUPTURE") {
@@ -214,6 +218,22 @@ async function ficheSituation(req, res) {
       parProduit.set(s.produitId, p);
     }
 
+    const drsFiche = await prisma.drs.findMany({ select: { id: true, nom: true } });
+    const nomWilayaFiche = (cle) => {
+      if (cle === "CAMEC") return "CAMEC";
+      const d = drsFiche.find((x) => x.id === cle);
+      return d ? d.nom.replace(/^(DRAS|DRS)\s+/i, "") : "Autre";
+    };
+    const listeParWilaya = (obj) => {
+      const fusion = new Map();
+      for (const [cle, quantite] of Object.entries(obj || {})) {
+        const nom = nomWilayaFiche(cle);
+        fusion.set(nom, (fusion.get(nom) || 0) + quantite);
+      }
+      return [...fusion.entries()]
+        .map(([wilaya, quantite]) => ({ wilaya, quantite }))
+        .sort((a, b) => (a.wilaya === "CAMEC" ? -1 : b.wilaya === "CAMEC" ? 1 : a.wilaya.localeCompare(b.wilaya, "fr")));
+    };
     const produits = [...parProduit.values()].map((p) => {
       const consoMensuelle = (conso90.get(p.produitId) || 0) / 3;
       const moisStock = consoMensuelle > 0 ? arrondir(p.stock / consoMensuelle) : null;
@@ -225,7 +245,7 @@ async function ficheSituation(req, res) {
       const alerte = statut === "RUPTURE" || (moisStock !== null && moisStock < 1) ? "CRITIQUE"
         : statut !== "NORMAL" || (moisStock !== null && moisStock < 3) ? "ATTENTION"
         : "OK";
-      return { ...p, consoMensuelle: arrondir(consoMensuelle), moisStock, statut, alerte };
+      return { ...p, consoMensuelle: arrondir(consoMensuelle), moisStock, statut, alerte, parWilaya: listeParWilaya(p.parWilaya) };
     });
 
     const ordreAlerte = { CRITIQUE: 0, ATTENTION: 1, OK: 2 };
