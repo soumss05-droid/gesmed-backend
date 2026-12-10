@@ -519,7 +519,7 @@ async function ficheSituation(req, res) {
         couvertureEligibles: pctOffre(p.num, p.el),
         couvertureTotale: pctOffre(p.num, p.tot),
       })),
-      fosasFaibles: fosas.length > 1 ? scoresFosa.sort((a, b) => a.couverture - b.couverture).slice(0, 10) : [],
+      fosasFaibles: fosas.length > 1 ? scoresFosa.sort((a, b) => ((b.pointsEligibles - b.points) - (a.pointsEligibles - a.points)) || (a.couverture - b.couverture)).slice(0, 10) : [],
     };
 
     if (reponsesEnAttente > 0) {
