@@ -1,6 +1,8 @@
 require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
+const helmet = require("helmet");
+const { rateLimit } = require("express-rate-limit");
 require("express-async-errors"); // Fait en sorte qu'une erreur dans une fonction async d'une route (ex. Prisma qui échoue) passe automatiquement par le middleware d'erreurs ci-dessous, au lieu de faire planter tout le serveur.
 
 const authRoutes = require("./routes/auth.routes");
@@ -24,11 +26,45 @@ const offreServiceConfigRoutes = require("./routes/offreServiceConfig.routes"); 
 
 const app = express();
 
-app.use(cors());
+// Derriere le proxy de Render : necessaire pour connaitre la vraie adresse du visiteur.
+app.set("trust proxy", 1);
+
+// Securite : en-tetes HTTP de protection.
+app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
+
+// Securite : seuls les sites autorises peuvent appeler l'API depuis un navigateur.
+// Liste modifiable dans Render avec la variable CORS_ORIGINS (adresses separees par des virgules).
+const originesAutorisees = (
+  process.env.CORS_ORIGINS ||
+  "https://sygims-1ams.onrender.com,http://localhost:5173,http://localhost:4173"
+)
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+app.use(
+  cors({
+    origin(origin, rappel) {
+      // Pas d'en-tete Origin (controle de sante, outils serveur) : autorise.
+      if (!origin || originesAutorisees.includes(origin)) return rappel(null, true);
+      return rappel(null, false);
+    },
+  })
+);
 app.use(express.json());
 
 app.get("/health", (req, res) => res.json({ statut: "ok" }));
 
+// Securite : limite les tentatives de connexion (seuls les echecs sont comptes).
+const limiteurAuth = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) =>
+    res.status(429).json({ erreur: "Trop de tentatives de connexion. R\u00e9essayez dans 15 minutes." }),
+});
+app.use("/auth", limiteurAuth);
 app.use("/auth", authRoutes);
 app.use("/stocks", stocksRoutes);
 app.use("/stocks", destructionsRoutes);
