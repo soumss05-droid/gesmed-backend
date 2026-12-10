@@ -12,8 +12,8 @@ async function changerMotDePasse(req, res) {
     if (!ancienMotDePasse || !nouveauMotDePasse) {
       return res.status(400).json({ erreur: "Ancien et nouveau mot de passe requis." });
     }
-    if (String(nouveauMotDePasse).length < 8) {
-      return res.status(400).json({ erreur: "Le nouveau mot de passe doit contenir au moins 8 caractères." });
+    if (String(nouveauMotDePasse).length < 10) {
+      return res.status(400).json({ erreur: "Le nouveau mot de passe doit contenir au moins 10 caractères." });
     }
     if (nouveauMotDePasse === ancienMotDePasse) {
       return res.status(400).json({ erreur: "Le nouveau mot de passe doit être différent de l'ancien." });
