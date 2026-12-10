@@ -160,11 +160,11 @@ function lireFichier(fichier, alias) {
   return { lignes, entetesTrouvees };
 }
 
-// Mot de passe aléatoire de 8 caractères, sans caractères ambigus.
+// Mot de passe aléatoire de 10 caractères, sans caractères ambigus.
 function motDePasseAleatoire() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
   let mdp = "";
-  for (let i = 0; i < 8; i++) mdp += alphabet[crypto.randomInt(alphabet.length)];
+  for (let i = 0; i < 10; i++) mdp += alphabet[crypto.randomInt(alphabet.length)];
   return mdp;
 }
 
