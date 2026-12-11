@@ -437,8 +437,8 @@ async function executerValidationOuModification({ etablissementId, utilisateurId
   if (Array.isArray(lignes)) {
     await Promise.all(
       lignes.map((l) =>
-        prisma.requisitionLigne.update({
-          where: { id: l.requisitionLigneId },
+        prisma.requisitionLigne.updateMany({
+          where: { id: l.requisitionLigneId, requisitionId },
           data: { quantiteValidee: l.quantiteValidee },
         })
       )
