@@ -3,7 +3,8 @@ const prisma = require("../config/prisma");
 const { recalculerStatutStock } = require("./stocks.controller");
 
 const TABLE = "demandes_annulation_dispensations";
-const ROLES_VALIDATEURS = ["GAS_MOUGHATAA", "MEDECIN_CHEF_MOUGHATAA", "ADMIN"];
+const ROLES_ETABLISSEMENT = ["MEDECIN_CHEF_CENTRE", "RESPONSABLE_FORMATION_SANITAIRE"]; // decident pour leur propre etablissement
+const ROLES_VALIDATEURS = ["GAS_MOUGHATAA", "MEDECIN_CHEF_MOUGHATAA", "ADMIN", ...ROLES_ETABLISSEMENT];
 
 function erreurMetier(message, statut) {
   const e = new Error(message);
@@ -114,7 +115,11 @@ async function listerAnnulationsAValider(req, res) {
     let where = "WHERE \"statut\" = 'EN_ATTENTE'";
     let params = [];
 
-    if (role !== "ADMIN") {
+    if (ROLES_ETABLISSEMENT.includes(role)) {
+      // Medecin chef de la formation / responsable d'UPEC : leur propre etablissement seulement.
+      params = [etablissementId];
+      where += ' AND "etablissement_id" = $1';
+    } else if (role !== "ADMIN") {
       const moi = await prisma.etablissement.findUnique({ where: { id: etablissementId }, select: { moughataaId: true } });
       if (!moi || !moi.moughataaId) return res.json([]);
       const fosas = await prisma.etablissement.findMany({
@@ -197,7 +202,11 @@ async function deciderAnnulation(req, res) {
       return res.status(409).json({ erreur: "Cette demande a déjà été traitée." });
     }
 
-    if (role !== "ADMIN") {
+    if (ROLES_ETABLISSEMENT.includes(role)) {
+      if (demande.etablissementId !== etablissementId) {
+        return res.status(403).json({ erreur: "Cette demande ne concerne pas votre \u00e9tablissement." });
+      }
+    } else if (role !== "ADMIN") {
       const moi = await prisma.etablissement.findUnique({ where: { id: etablissementId }, select: { moughataaId: true } });
       const fosa = await prisma.etablissement.findUnique({ where: { id: demande.etablissementId }, select: { moughataaId: true } });
       if (!moi || !moi.moughataaId || !fosa || fosa.moughataaId !== moi.moughataaId) {
