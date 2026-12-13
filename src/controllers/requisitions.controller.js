@@ -29,8 +29,20 @@ async function creerRequisition(req, res) {
     where: { type: "GAS_MOUGHATAA", moughataaId: etablissement.moughataaId },
   });
 
-  if (!gasMoughataa) {
+  if (!gasMoughataa && !etablissement.approvisionnementDirectCamec) {
     return res.status(500).json({ erreur: "Aucun GAS Moughataa trouvé pour cette formation sanitaire." });
+  }
+
+  if (etablissement.approvisionnementDirectCamec) {
+    const responsable = await prisma.userEtablissement.findFirst({
+      where: { etablissementId, actif: true, role: { in: ["RESPONSABLE_FORMATION_SANITAIRE", "MEDECIN_CHEF_CENTRE"] } },
+      select: { id: true },
+    });
+    if (!responsable) {
+      return res.status(400).json({
+        erreur: "Aucun compte responsable actif n'est rattach\u00e9 \u00e0 votre structure : sa r\u00e9quisition ne peut pas \u00eatre valid\u00e9e. Contactez le programme.",
+      });
+    }
   }
 
   // Regroupe les lignes du meme produit (somme des quantites) pour eviter les doublons.
@@ -47,7 +59,7 @@ async function creerRequisition(req, res) {
   const requisition = await prisma.requisition.create({
     data: {
       etablissementDemandeurId: etablissementId,
-      niveauActuelId: gasMoughataa.id,
+      niveauActuelId: etablissement.approvisionnementDirectCamec ? etablissementId : gasMoughataa.id,
       statut: "EN_ATTENTE",
       justification: justification || null,
       lignes: {
@@ -191,6 +203,12 @@ async function listerMesRequisitions(req, res) {
 async function trouverEtablissementPrecedent(etabActuel, requisitionAJour) {
   const indexActuel = ORDRE_CIRCUIT.indexOf(etabActuel.type);
   const typePrecedent = ORDRE_CIRCUIT[indexActuel - 1];
+  if (etabActuel.type === "GAS_PROGRAMME_NATIONAL") {
+    const demandeurDirect = await prisma.etablissement.findUnique({ where: { id: requisitionAJour.etablissementDemandeurId } });
+    if (demandeurDirect && demandeurDirect.type === "FORMATION_SANITAIRE" && demandeurDirect.approvisionnementDirectCamec) {
+      return demandeurDirect;
+    }
+  }
   if (!typePrecedent) return null;
 
   if (typePrecedent === "FORMATION_SANITAIRE") {
@@ -669,7 +687,7 @@ async function executerValidationOuModification({ etablissementId, utilisateurId
   }
 
   const indexActuel = ORDRE_CIRCUIT.indexOf(etabActuel.type);
-  const typeSuivant = ORDRE_CIRCUIT[indexActuel + 1];
+  const typeSuivant = estException && etabActuel.type === "FORMATION_SANITAIRE" ? "GAS_PROGRAMME_NATIONAL" : ORDRE_CIRCUIT[indexActuel + 1];
 
   if (!typeSuivant) {
     // RELIQUAT_SANS_DOUBLON : toutes les lignes sont remises a jour (0 pour une ligne deja livree en entier).
@@ -833,6 +851,12 @@ async function traiterDecision(req, res) {
   }
 
   const etabActuel = await prisma.etablissement.findUnique({ where: { id: etablissementId } });
+
+  if (etabActuel.type === "FORMATION_SANITAIRE" && !["RESPONSABLE_FORMATION_SANITAIRE", "MEDECIN_CHEF_CENTRE"].includes(role)) {
+    return res.status(403).json({
+      erreur: "Seul le responsable de la structure peut valider cette r\u00e9quisition.",
+    });
+  }
 
   if (decision === "rejeter") {
     if (role !== "GAS_PROGRAMME_NATIONAL") {
