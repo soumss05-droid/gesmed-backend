@@ -275,4 +275,49 @@ async function listerCorrections(req, res) {
   }
 }
 
-module.exports = { corrigerLot, listerCorrections };
+// GET /stocks/lots/corrigibles : lots de l'etablissement de l'utilisateur qui remplissent
+// les conditions de correction sur place (saisis manuellement, jamais lies a un bordereau
+// de livraison, sans demande de destruction).
+async function lotsCorrigibles(req, res) {
+  try {
+    const { etablissementId } = req.utilisateur;
+    if (!etablissementId) return res.json([]);
+
+    const lots = await prisma.lot.findMany({
+      where: {
+        etablissementId,
+        mouvements: {
+          some: { type: "ENTREE", referenceType: "MANUEL" },
+          none: { referenceType: { in: ["BL", "REQUISITION"] } },
+        },
+        blLignes: { none: {} },
+        demandesDestruction: { none: {} },
+      },
+      select: {
+        id: true,
+        numeroLot: true,
+        datePeremption: true,
+        quantite: true,
+        dateReception: true,
+        produit: { select: { nom: true } },
+      },
+      orderBy: { dateReception: "desc" },
+      take: 300,
+    });
+
+    return res.json(
+      lots.map((l) => ({
+        id: l.id,
+        numeroLot: l.numeroLot,
+        datePeremption: l.datePeremption,
+        quantite: l.quantite,
+        dateReception: l.dateReception,
+        produit: l.produit ? l.produit.nom : null,
+      }))
+    );
+  } catch (e) {
+    return repondreErreur(res, e, "liste des lots corrigibles");
+  }
+}
+
+module.exports = { corrigerLot, listerCorrections, lotsCorrigibles };
