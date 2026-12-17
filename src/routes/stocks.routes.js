@@ -45,6 +45,8 @@ const corrections = require("../controllers/corrections.controller");
 router.get("/lots/corrections", authentifier, autoriser("ADMIN", "GAS_PROGRAMME_NATIONAL", "AUDITEUR"), corrections.listerCorrections);
 router.get("/lots/corrigibles", authentifier, autoriser("GESTIONNAIRE_CAMEC", "GAS_MOUGHATAA", "GESTIONNAIRE_DRS", "FORMATION_SANITAIRE", "GAS_PROGRAMME_NATIONAL"), corrections.lotsCorrigibles);
 router.patch("/lots/:lotId/corriger", authentifier, autoriser("GESTIONNAIRE_CAMEC", "ADMIN", "GAS_MOUGHATAA", "GESTIONNAIRE_DRS", "FORMATION_SANITAIRE", "GAS_PROGRAMME_NATIONAL"), corrections.corrigerLot);
+router.get("/lots/retirables", authentifier, autoriser("ADMIN", "MEDECIN_CHEF_MOUGHATAA"), corrections.lotsRetirables);
+router.post("/lots/:lotId/retirer", authentifier, autoriser("ADMIN", "MEDECIN_CHEF_MOUGHATAA"), corrections.retirerLot);
 router.post("/dispensation/panier", authentifier, autoriser("FORMATION_SANITAIRE"), require("../controllers/dispensationPanier.controller").enregistrerDispensationPanier);
 
 // Annulation d'une dispensation : demande par la formation sanitaire, decision par le MCM / SASSM (roles controles dans le controleur).
