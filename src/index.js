@@ -105,7 +105,9 @@ process.on("uncaughtException", (erreur) => {
   console.error("Exception non interceptée :", erreur);
 });
 
+const { demarrerRecalculQuotidien } = require("./jobs/recalculStatuts");
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {
+  demarrerRecalculQuotidien();
   console.log(`API SYGIMS démarrée sur le port ${PORT}`);
 });
