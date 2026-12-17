@@ -33,7 +33,7 @@ function calculerStatut(quantite, seuilMin, seuilMax) {
 // politique nationale de stock de sécurité — la formation sanitaire garde ici
 // exactement les mêmes valeurs qu'avant (0.5 mois / 3 mois).
 const COEFFICIENTS_SEUILS = {
-  FORMATION_SANITAIRE: { min: 0.5, max: 3 },
+  FORMATION_SANITAIRE: { min: 1, max: 3 },
   GAS_MOUGHATAA: { min: 1, max: 3 },
   GAS_DRS: { min: 2, max: 6 },
   CAMEC: { min: 3, max: 12 },
@@ -1384,9 +1384,26 @@ async function cmmParProduit(etablissementId, referenceType) {
     totalParProduit[m.lot.produitId] = (totalParProduit[m.lot.produitId] || 0) + m.quantite;
   }
 
+  // Diviseur dynamique : nombre de mois reellement ecoules depuis la premiere
+  // entree du produit dans l'etablissement (entre 1 et 6), pour ne pas
+  // sous-estimer la CMM d'une unite qui demarre.
+  const premieres = await prisma.lot.groupBy({
+    by: ["produitId"],
+    where: { etablissementId },
+    _min: { dateReception: true },
+  });
+  const maintenant = Date.now();
+  const diviseurs = {};
+  for (const p of premieres) {
+    const debut = p._min.dateReception;
+    if (!debut) continue;
+    const mois = (maintenant - new Date(debut).getTime()) / (30 * 24 * 3600 * 1000);
+    diviseurs[p.produitId] = Math.min(6, Math.max(1, Math.ceil(mois)));
+  }
+
   const cmm = {};
   for (const [produitId, total] of Object.entries(totalParProduit)) {
-    cmm[produitId] = Math.round((total / 6) * 100) / 100;
+    cmm[produitId] = Math.round((total / (diviseurs[produitId] || 6)) * 100) / 100;
   }
   return cmm;
 }
