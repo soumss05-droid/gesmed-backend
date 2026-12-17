@@ -424,6 +424,29 @@ async function retirerLot(req, res) {
       console.error("Erreur lors du recalcul du statut du stock apres retrait :", e);
     }
 
+    // Produit saisi par erreur puis entierement retire : si l'unite n'a plus aucun stock de
+    // ce produit et qu'il n'a jamais eu d'activite reelle (saisie manuelle et retraits seulement),
+    // la ligne de stock est supprimee pour ne pas laisser une fausse rupture a justifier.
+    try {
+      const lotsProduit = await prisma.lot.findMany({
+        where: { produitId: lot.produitId, etablissementId: lot.etablissementId },
+        include: {
+          mouvements: { select: { referenceType: true } },
+          _count: { select: { blLignes: true, demandesDestruction: true } },
+        },
+      });
+      const activiteReelle = lotsProduit.some(
+        (l) => l.quantite > 0 || l._count.blLignes > 0 || l._count.demandesDestruction > 0 || l.mouvements.some((m) => m.referenceType !== "MANUEL")
+      );
+      if (!activiteReelle) {
+        await prisma.stock.deleteMany({
+          where: { produitId: lot.produitId, etablissementId: lot.etablissementId, quantiteTotale: { lte: 0 } },
+        });
+      }
+    } catch (e) {
+      console.error("Erreur lors du nettoyage de la ligne de stock apres retrait :", e);
+    }
+
     const auteur = await prisma.utilisateur.findUnique({ where: { id: utilisateurId }, select: { nomComplet: true } });
     const message =
       "Retrait de stock saisi par erreur (" + lot.produit.nom + ", lot " + lot.numeroLot + ") \u00e0 " + lot.etablissement.nom +
