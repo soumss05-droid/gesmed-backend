@@ -405,7 +405,12 @@ async function stockReseau(req, res) {
       where: { etablissementId, quantite: { gt: 0 } },
       orderBy: { datePeremption: "asc" }, // FEFO
     });
-    const prochainLotCamec = prochainLotParCle(lotsDisponiblesCamec, (l) => l.produitId);
+    const prochainLotCamec = prochainLotParCle(lotsDisponiblesCamec.filter((l) => l.datePeremption >= maintenant), (l) => l.produitId);
+    // Quantite perimee par produit (lots perimes encore en stock).
+    const perimeCamec = {};
+    for (const l of lotsPerimesCamec) {
+      perimeCamec[l.produitId] = (perimeCamec[l.produitId] || 0) + l.quantite;
+    }
     const justifCamec = await derniereJustificationParCle([etablissementId]);
     resultatCamec.push({
       etablissementId,
@@ -418,7 +423,9 @@ async function stockReseau(req, res) {
         return {
           produitId: s.produitId,
           produit: s.produit.nom,
-          quantiteTotale: s.quantiteTotale,
+          quantiteTotale: Math.max(0, s.quantiteTotale - (perimeCamec[s.produitId] || 0)), // stock UTILISABLE (hors lots perimes)
+          quantiteGlobale: s.quantiteTotale,
+          quantitePerimee: perimeCamec[s.produitId] || 0,
           statut: s.statut,
           seuilMin: s.seuilMin,
           seuilMax: s.seuilMax,
@@ -597,8 +604,14 @@ async function stockReseau(req, res) {
     },
     orderBy: { datePeremption: "asc" }, // FEFO
   });
-  const prochainLot = prochainLotParCle(lotsDisponibles, (l) => `${l.etablissementId}_${l.produitId}`);
+  const prochainLot = prochainLotParCle(lotsDisponibles.filter((l) => l.datePeremption >= maintenant), (l) => `${l.etablissementId}_${l.produitId}`);
   const justifications = await derniereJustificationParCle(etablissementIds);
+  // Quantite perimee par couple etablissement_produit (lots perimes encore en stock).
+  const perimeParCle = {};
+  for (const l of lotsPerimes) {
+    const c = l.etablissementId + "_" + l.produitId;
+    perimeParCle[c] = (perimeParCle[c] || 0) + l.quantite;
+  }
 
   function nomAffichage(etab) {
     if (etab.type === "GAS_MOUGHATAA" && etab.moughataa?.nom) return `Moughataa ${etab.moughataa.nom}`;
@@ -629,7 +642,9 @@ async function stockReseau(req, res) {
         return {
           produitId: s.produitId,
           produit: s.produit.nom,
-          quantiteTotale: s.quantiteTotale,
+          quantiteTotale: Math.max(0, s.quantiteTotale - (perimeParCle[cle] || 0)), // stock UTILISABLE (hors lots perimes)
+          quantiteGlobale: s.quantiteTotale,
+          quantitePerimee: perimeParCle[cle] || 0,
           statut: s.statut,
           seuilMin: s.seuilMin,
           seuilMax: s.seuilMax,
