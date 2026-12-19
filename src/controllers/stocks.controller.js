@@ -64,6 +64,14 @@ async function recalculerStatutStock(produitId, etablissementId) {
     select: { type: true },
   });
 
+  // Stock utilisable = stock global moins les lots perimes (qui restent comptes
+  // dans le stock global jusqu'a leur destruction mais ne sont plus utilisables).
+  const perimes = await prisma.lot.aggregate({
+    _sum: { quantite: true },
+    where: { produitId, etablissementId, quantite: { gt: 0 }, datePeremption: { lt: new Date() } },
+  });
+  const quantiteUtilisable = Math.max(0, stock.quantiteTotale - (perimes._sum.quantite || 0));
+
   const coefficients = etablissement?.type ? COEFFICIENTS_SEUILS[etablissement.type] : null;
 
   let seuilMin = stock.seuilMin;
@@ -78,12 +86,12 @@ async function recalculerStatutStock(produitId, etablissementId) {
     if (cmm > 0) {
       seuilMin = Math.round(cmm * coefficients.min);
       seuilMax = Math.round(cmm * coefficients.max);
-      statut = calculerStatut(stock.quantiteTotale, seuilMin, seuilMax);
+      statut = calculerStatut(quantiteUtilisable, seuilMin, seuilMax);
     } else {
-      statut = stock.quantiteTotale <= 0 ? "RUPTURE" : "NORMAL";
+      statut = quantiteUtilisable <= 0 ? "RUPTURE" : "NORMAL";
     }
   } else {
-    statut = calculerStatut(stock.quantiteTotale, seuilMin, seuilMax);
+    statut = calculerStatut(quantiteUtilisable, seuilMin, seuilMax);
   }
 
   if (statut === stock.statut && seuilMin === stock.seuilMin && seuilMax === stock.seuilMax) return stock;

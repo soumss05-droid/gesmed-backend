@@ -148,7 +148,7 @@ async function enregistrerDispensationPanier(req, res) {
           const nomProduit = nomParProduit.get(String(produitId));
 
           const lots = await tx.lot.findMany({
-            where: { produitId, etablissementId, quantite: { gt: 0 } },
+            where: { produitId, etablissementId, quantite: { gt: 0 }, datePeremption: { gte: new Date() } },
             orderBy: { datePeremption: "asc" },
           });
 
